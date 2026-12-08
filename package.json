@@ -1,7 +1,7 @@
 {
   "name": "opencode2api",
-  "version": "3.2.4",
-  "description": "High-performance OpenAI and Anthropic compatible API gateway for OpenCode free tier",
+  "version": "4.0.0",
+  "description": "OpenCode CLI to OpenAI & Anthropic compatible API gateway — free tier, self hosted",
   "main": "server/index.js",
   "scripts": {
     "start": "node server/index.js",

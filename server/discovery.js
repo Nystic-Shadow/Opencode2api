@@ -89,7 +89,9 @@ class ModelDiscoveryService {
         last_synced: this.lastSynced,
         count: this.models.length,
         models: this.models
-      }, null, 2), 'utf8');
+      }, null, 2), { encoding: 'utf8', mode: 0o600 });
+      // mode only applies at creation; enforce it for pre-existing caches too.
+      try { fs.chmodSync(MODELS_CACHE_FILE, 0o600); } catch (e) {}
     } catch (e) {
       console.error('[Discovery] Failed to save models cache:', e.message);
     }

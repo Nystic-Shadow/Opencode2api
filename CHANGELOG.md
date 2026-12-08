@@ -4,6 +4,80 @@ All notable changes to this project are documented in this file.
 
 ---
 
+## [4.0.0] - 2026-12-09 — Streaming Integrity, Enforced Egress Policy, Hardened Defaults & New Docs
+
+The first release focused on correctness and operational safety rather than features: v3 could return
+500 on every streaming request, leaked the host IP under `proxy_only`, and could never arm its own
+quota gate. v4 fixes the inference path, makes the egress contract explicit, hardens the defaults and
+ships real documentation.
+
+### 🚑 Fixed — inference pipeline
+- **Every streaming request crashed.** `attachStreamWatchdog(upstreamRes, failStream, …)` referenced the
+  `failStream` const before its declaration (TDZ `ReferenceError`), so both OpenAI and Anthropic SSE
+  endpoints returned 500. The watchdog is now armed after the handler exists, in both dialects.
+- **The free-tier quota gate was dead code.** `upstreamQuota.recordFailure` was never called; successes
+  cleared global state. Quota failures now arm the gate, `FreeUsageLimitError` fails fast with the real
+  `Retry-After` instead of burning 20 route hops, model-scoped clears cannot release the shared bucket,
+  and failure paths no longer clear it at all.
+- **`EGRESS_MODE=proxy_only` leaked the host IP** through two inline direct-fallback conditions. All
+  direct decisions now pass a single gate that treats `proxy_only` as an absolute boundary.
+- **The request deadline cut healthy long streams** once headers were committed. The deadline now stands
+  down for live streams; the 60 s per-chunk idle watchdog governs stalls.
+- **Tool-call streaming could drop arguments** that arrived before the function name, and a trailing
+  `finish_reason: "tool_calls"` leaked when every call was an injected CLI tool. Deltas are buffered per
+  index and the finish reason is normalized.
+- **Anthropic parallel tool calls produced invalid block sequences** (duplicated/interleaved
+  `tool_use`). Calls are buffered and emitted as complete, strictly sequential blocks.
+- **Anthropic translation gaps**: `stop_sequences` → `stop`, extended `thinking.budget_tokens` →
+  `reasoning_effort` + `thinking`, and URL-source images are forwarded as URLs instead of an empty
+  `data:` payload.
+- **Saving a SOCKS5 rotating proxy returned 500** because `adminRoutes.js` used `bunBridge` without
+  importing it.
+- **A client-supplied non-ASCII model id could 500 after a successful upstream call** by throwing inside
+  `res.setHeader`; header values are now sanitized.
+
+### 🔒 Security
+- **Removed committed API keys** from scripts and README; test scripts now read credentials from the
+  environment. The live key that matched the committed value was rotated.
+- **Password policy enforced in code**: 12+ chars, default-like values rejected, username-as-password
+  rejected. Weak persisted values are regenerated on boot, written to `data/admin-password.txt` and
+  synced into `.env`; weak shell/container values are warned about.
+- **Container runs as `node` (uid 1000)**; Compose adds `cap_drop: [ALL]`, `no-new-privileges`,
+  loopback-only port binding, `pull_policy: build` and a liveness healthcheck. Base image moved to
+  Node 22.
+- **CORS is scoped to `/v1`** (the admin API is same-origin again) and dashboard HTML ships a strict
+  `Content-Security-Policy`.
+- `.gitignore` also covers key backups; state files remain `0600`.
+
+### 🧭 Egress & discovery
+- Quota cooldowns fan out only to routes on the same host **and** the same credentials, so
+  credential-rotated exit IPs are no longer idled by one 429.
+- Discovery defaults reduced from 6,000 candidates / 200 concurrent probes to 2,000 / 32 (verification
+  24), avoiding a file-descriptor burst and scanning-grade traffic.
+
+### 📚 Documentation
+- Brand-new README: animated SVG hero, positioning as an **OpenCode-focused** adapter, gate invariants,
+  reliability matrix, security posture, troubleshooting index.
+- New deep docs: `docs/ARCHITECTURE.md`, `docs/API.md`, `docs/CONFIGURATION.md`,
+  `docs/TROUBLESHOOTING.md`.
+
+### ⚠️ Breaking changes
+- Node **22+** required.
+- A weak `DASHBOARD_PASS` is now rejected/regenerated instead of accepted.
+- `proxy_only` is fail-closed: no code path may egress directly.
+- Dashboard HTML requires a CSP-compatible browser context (no inline scripts); a simple reverse proxy
+  needs no changes.
+- The container writes `data/` as uid 1000 — fix host ownership (`chown -R 1000:1000 ./data`).
+- Test suites and ad-hoc test scripts were removed in this release; the repository history was reset to
+  a single clean baseline.
+
+### 🗺️ Known limitations (planned for 4.1/4.2)
+- API keys are stored in plaintext on disk; dashboard sessions use `localStorage`.
+- No automated test suite or CI in-tree yet.
+- JSON-file state (no SQLite/migrations), no `/metrics` endpoint.
+
+---
+
 ## [3.2.4] - 2026-11-01 — Bun FetchSession Proxy Tunnel Routing Fix, Subprocess Log Streaming & 1-Click Rotating Proxy Activation
 
 ### 🐛 Critical Proxy Tunnel Routing Fix in Bun Bridge

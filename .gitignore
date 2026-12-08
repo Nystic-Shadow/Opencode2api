@@ -1,0 +1,27 @@
+# Node
+node_modules/
+client/node_modules/
+npm-debug.log*
+yarn-debug.log*
+yarn-error.log*
+
+# Environment secrets
+.env
+
+# OS Files
+.DS_Store
+Thumbs.db
+
+# Logs
+*.log
+
+# Local database state (fresh per environment)
+data/*.json
+data/*.json.bak-*
+data/*.bak*
+data/admin-password.txt
+data/*.conf
+!data/.gitkeep
+
+# Scratch test files
+scratch/

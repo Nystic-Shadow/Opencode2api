@@ -1,0 +1,44 @@
+services:
+  gateway:
+    # Build locally by default. Set pull_policy if you intend to run the
+    # published image instead; without it Compose may silently pull :latest
+    # and run an image that does not match this checkout.
+    image: ghcr.io/nystic-shadow/opencode2api:latest
+    build: .
+    pull_policy: build
+    container_name: opencode2api
+    restart: unless-stopped
+    # Bind to loopback by default: the dashboard has no TLS of its own. Set
+    # BIND_ADDR=0.0.0.0 only behind a TLS-terminating reverse proxy.
+    ports:
+      - "${BIND_ADDR:-127.0.0.1}:${PORT:-8080}:${PORT:-8080}"
+    security_opt:
+      - no-new-privileges:true
+    cap_drop:
+      - ALL
+    environment:
+      # .env only needs PORT, DASHBOARD_USER, and DASHBOARD_PASS.
+      - PORT=${PORT:-8080}
+      - DASHBOARD_USER=${DASHBOARD_USER:-admin}
+      # Required: set DASHBOARD_PASS in .env or your shell before starting.
+      # It must be 12+ characters and must not be a default-like value.
+      - DASHBOARD_PASS=${DASHBOARD_PASS:?Set DASHBOARD_PASS to a strong password}
+      # Default: verified proxies only. Direct host egress is disabled so a
+      # misconfigured pool can never leak the server's own IP. Set
+      # ALLOW_DIRECT_FALLBACK=true for local/residential use.
+      - EGRESS_MODE=${EGRESS_MODE:-auto}
+      - ALLOW_DIRECT_FALLBACK=${ALLOW_DIRECT_FALLBACK:-false}
+      # Optional manual overrides; empty means discovery-only.
+      - PROXIES=${PROXIES:-}
+    volumes:
+      # The container runs as uid 1000 (node). Make this directory writable by
+      # that uid, e.g. `sudo chown -R 1000:1000 ./data`.
+      - ./data:/app/data
+    healthcheck:
+      # Liveness, not readiness: the gateway must not be restarted just because
+      # no proxy has verified yet. Use /readyz to gate traffic instead.
+      test: ["CMD-SHELL", "curl -fsS http://127.0.0.1:$${PORT}/healthz"]
+      interval: 15s
+      timeout: 5s
+      retries: 6
+      start_period: 60s

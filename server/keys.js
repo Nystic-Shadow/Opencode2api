@@ -56,7 +56,9 @@ class ApiKeyManager {
     try {
       if (fs.existsSync(KEYS_FILE)) {
         const raw = fs.readFileSync(KEYS_FILE, 'utf8');
-        this.keys = JSON.parse(raw);
+        // Strip a UTF-8 BOM before parsing: rejecting the file here would rotate
+        // the master key and invalidate every client.
+        this.keys = JSON.parse(raw.replace(/^\uFEFF/, ''));
       }
       if (!Array.isArray(this.keys) || this.keys.length === 0) {
         // Generate a cryptographically secure master key with O2P- prefix

@@ -457,6 +457,24 @@ async function handleChatCompletions(clientPayload, req, res, keyObj) {
   }
 
   const officialUpstream = bunBridge.isOfficialUpstream(upstreamTarget());
+  // Free tier is served through the CLI's Bun runtime. If the bridge is off and
+  // no Zen key is configured, the upstream rejects every request as
+  // 403 FreeTierError. Fail fast with that explanation instead of burning
+  // proxy failovers and reporting a fake "free tier capacity" problem.
+  if (isRequestedFree && officialUpstream && !upstreamKey && !bunBridge.isEnabled()) {
+    metrics.recordRequest({
+      model: requestedModel,
+      status: 503,
+      tokens: {},
+      latencyMs: Date.now() - startTime,
+      stream: isClientStream,
+      keyId: keyObj.id
+    });
+    sendJsonError(res, 503, 'bun_bridge_disabled',
+      'The free tier requires the OpenCode CLI Bun bridge, but BUN_BRIDGE_ENABLED is off. Enable the bridge (or set OPENCODE_ZEN_KEY for authenticated access); without it the upstream rejects requests as 403 FreeTierError.',
+      { 'Retry-After': '5' });
+    return;
+  }
   const baseSanitized = sanitizeClientPayload(clientPayload);
   // The official gate requires a system message containing the CLI's <env>
   // block. Preserve the caller's prompt and append the context when missing.
@@ -1154,6 +1172,26 @@ async function handleChatCompletions(clientPayload, req, res, keyObj) {
       }
     }
 
+    // 403 FreeTierError: the request did not look like the OpenCode CLI. No
+    // route or model retry can change that, so surface the real cause.
+    if (failureKind === 'fingerprint') {
+      egress.recordFailure(activeRoute, 'fatal');
+      const bridge = bunBridge.getStatus();
+      console.warn(`[Proxy] Upstream rejected the CLI fingerprint for ${requestedModel} (bridge: ${bridge.state}${bridge.last_error ? ' - ' + bridge.last_error : ''}).`);
+      metrics.recordRequest({
+        model: requestedModel,
+        status: 502,
+        tokens: {},
+        latencyMs: Date.now() - startTime,
+        stream: isClientStream,
+        keyId: keyObj.id
+      });
+      sendJsonError(res, 502, 'upstream_fingerprint_rejected',
+        `OpenCode rejected the CLI fingerprint (403 FreeTierError). Bridge state: ${bridge.state}${bridge.last_error ? ` (${bridge.last_error})` : ''}. Check that the OpenCode CLI is installed and the bridge is ready, or set OPENCODE_ZEN_KEY.`,
+        { 'Retry-After': '5' });
+      return;
+    }
+
     if (failureKind === 'quota') {
       const isRotating = (activeRoute && activeRoute.isRotating) || config.get('rotating_proxy_enabled') === true;
       const quotaStatus = upstreamQuota.recordFailure({
@@ -1501,6 +1539,21 @@ async function handleAnthropicMessages(clientPayload, req, res, keyObj) {
   }
 
   const officialUpstream = bunBridge.isOfficialUpstream(upstreamTarget());
+  // See handleChatCompletions: a disabled bridge cannot serve the free tier.
+  if (isRequestedFree && officialUpstream && !upstreamKey && !bunBridge.isEnabled()) {
+    metrics.recordRequest({
+      model: requestedModel,
+      status: 503,
+      tokens: {},
+      latencyMs: Date.now() - startTime,
+      stream: isClientStream,
+      keyId: keyObj.id
+    });
+    sendAnthropicError(res, 503, 'bun_bridge_disabled',
+      'The free tier requires the OpenCode CLI Bun bridge, but BUN_BRIDGE_ENABLED is off. Enable the bridge (or set OPENCODE_ZEN_KEY for authenticated access); without it the upstream rejects requests as 403 FreeTierError.',
+      { 'Retry-After': '5' });
+    return;
+  }
   if (isRequestedFree && officialUpstream) {
     openAiMessages = upstreamContext.ensureUpstreamEnv(openAiMessages);
   }
@@ -2281,6 +2334,25 @@ async function handleAnthropicMessages(clientPayload, req, res, keyObj) {
           bunBridge.getUnavailableMessage(), { 'Retry-After': '5' });
         return;
       }
+    }
+
+    // 403 FreeTierError: fingerprint/bridge problem, not upstream capacity.
+    if (failureKind === 'fingerprint') {
+      egress.recordFailure(activeRoute, 'fatal');
+      const bridge = bunBridge.getStatus();
+      console.warn(`[Proxy] Upstream rejected the CLI fingerprint for Anthropic model ${requestedModel} (bridge: ${bridge.state}${bridge.last_error ? ' - ' + bridge.last_error : ''}).`);
+      metrics.recordRequest({
+        model: requestedModel,
+        status: 502,
+        tokens: {},
+        latencyMs: Date.now() - startTime,
+        stream: isClientStream,
+        keyId: keyObj.id
+      });
+      sendAnthropicError(res, 502, 'api_error',
+        `OpenCode rejected the CLI fingerprint (403 FreeTierError). Bridge state: ${bridge.state}${bridge.last_error ? ` (${bridge.last_error})` : ''}. Check that the OpenCode CLI is installed and the bridge is ready, or set OPENCODE_ZEN_KEY.`,
+        { 'Retry-After': '5' });
+      return;
     }
 
     if (failureKind === 'quota') {

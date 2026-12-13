@@ -1,7 +1,24 @@
 const https = require('https');
+const fs = require('fs');
+const path = require('path');
 const config = require('./config');
 const notifications = require('./notifications');
 const egress = require('./egress');
+const bunBridge = require('./bunBridge');
+
+// The UA must describe the binary that actually opens the TLS connection, not
+// whatever npm published. Returns '' when the CLI is not installed locally.
+function installedCliVersion() {
+  try {
+    const binary = bunBridge.findCliBinary(config.get('bun_bridge_cli_path'));
+    if (!binary) return '';
+    const pkg = JSON.parse(fs.readFileSync(path.join(path.dirname(binary), '..', 'package.json'), 'utf8'));
+    const version = typeof pkg.version === 'string' ? pkg.version.trim() : '';
+    return version.split('-')[0];
+  } catch (e) {
+    return '';
+  }
+}
 
 function currentEgressAgent() {
   const routes = egress.getCandidates();
@@ -58,19 +75,26 @@ class OpenCodeCliUpdater {
 
       const cleanedTag = latestTag.replace(/^v/i, '').trim();
       const currentVersion = config.get('client_version');
+      const installed = installedCliVersion();
+      // Never claim a version newer than the binary we actually spawn: the
+      // fingerprint would disagree with the runtime making the request.
+      if (installed && isNewerVersion(cleanedTag, installed)) {
+        console.warn(`[Updater] Registry publishes ${cleanedTag} but the installed OpenCode CLI is ${installed}; keeping the fingerprint at ${installed}. Upgrade with: npm install -g @opencode/cli@latest`);
+      }
+      const targetVersion = (installed && !isNewerVersion(cleanedTag, installed)) ? cleanedTag : (installed || cleanedTag);
 
-      if (cleanedTag && isNewerVersion(cleanedTag, currentVersion)) {
-        console.log(`[Updater] New OpenCode CLI version found: ${cleanedTag} (current: ${currentVersion})`);
-        
+      if (targetVersion && isNewerVersion(targetVersion, currentVersion)) {
+        console.log(`[Updater] Adopting OpenCode CLI version ${targetVersion} (current: ${currentVersion})`);
+
         // 1. Post detection notification
         notifications.add(
           'OpenCode CLI Update Detected',
-          `New upstream version ${cleanedTag} is available. Updating client headers...`,
+          `Detected OpenCode CLI ${targetVersion}. Updating client fingerprint...`,
           'info'
         );
 
         // 2. Hot-update version in config
-        config.update({ client_version: cleanedTag });
+        config.update({ client_version: targetVersion });
 
         // 3. Trigger immediate model discovery for new models in this release
         try {
@@ -83,11 +107,11 @@ class OpenCodeCliUpdater {
         // 4. Post success notification
         notifications.add(
           'OpenCode CLI Auto-Updated',
-          `Successfully upgraded client fingerprint to OpenCode CLI v${cleanedTag} with zero container downtime.`,
+          `Updated the client fingerprint to OpenCode CLI v${targetVersion} with zero container downtime.`,
           'update'
         );
 
-        return { previous: currentVersion, current: cleanedTag };
+        return { previous: currentVersion, current: targetVersion };
       }
 
       return null;

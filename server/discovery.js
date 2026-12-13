@@ -73,7 +73,7 @@ class ModelDiscoveryService {
     try {
       if (fs.existsSync(MODELS_CACHE_FILE)) {
         const raw = fs.readFileSync(MODELS_CACHE_FILE, 'utf8');
-        const data = JSON.parse(raw);
+        const data = JSON.parse(raw.replace(/^\uFEFF/, ''));
         this.models = data.models || [];
         this.lastSynced = data.last_synced || null;
         this.rebuildMaps();

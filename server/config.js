@@ -238,7 +238,10 @@ class ConfigManager {
       if (fs.existsSync(CONFIG_FILE)) {
         const raw = fs.readFileSync(CONFIG_FILE, 'utf8');
         try {
-          fileConfig = JSON.parse(raw);
+          // Editors on Windows may save UTF-8 with a BOM; JSON.parse rejects it
+          // and silently resetting every setting to defaults is worse than
+          // ignoring the marker.
+          fileConfig = JSON.parse(raw.replace(/^\uFEFF/, ''));
         } catch (e) {
           fileConfig = {};
         }

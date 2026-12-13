@@ -4,6 +4,38 @@ All notable changes to this project are documented in this file.
 
 ---
 
+## [4.0.1] - 2026-12-13 — Config corruption and misleading failure paths
+
+Diagnosed from a "gateway is completely dead" report. The service worked; every request was being
+rejected because the bridge had been switched off, and the failure was reported as an upstream quota
+problem. Four defects fixed.
+
+### 🚑 Fixed
+- **UTF-8 BOM silently reset all configuration.** Editing `data/config.json` (Notepad, VS Code with
+  BOM) made `JSON.parse` throw, so the loader fell back to defaults and **overwrote the file** —
+  every dashboard setting reverted, including `bun_bridge_enabled`. The same class of failure could
+  make `keys.json` unreadable, which rotates the master key and invalidates every client. All state
+  loaders (`config`, `keys`, `models`, `notifications`) now strip a leading BOM.
+- **`403 FreeTierError` was misclassified as upstream quota.** A fingerprint rejection burned up to
+  20 proxy failovers and returned a misleading "free tier capacity limit, add a Zen key" 429. It is
+  now its own failure class and returns `502 upstream_fingerprint_rejected` immediately, with the
+  bridge state in the message.
+- **A disabled bridge failed silently and slowly.** With `BUN_BRIDGE_ENABLED=false` the free tier can
+  never work (the upstream rejects Node's TLS fingerprint), yet requests still ran through the whole
+  egress pipeline. They now fail fast with `503 bun_bridge_disabled` and instructions.
+- **The CLI fingerprint could claim a version newer than the installed CLI.** The updater adopted the
+  npm registry's latest tag (e.g. `2.5.1`) while the spawned binary was older (`2.2.5`), so the UA no
+  longer described the runtime opening the TLS connection. The updater now adopts the installed
+  binary's version and logs the registry drift.
+
+### 📝 Notes
+- Automatic proxy discovery is verified working (18/18 sources, ~400 candidates/second), but public
+  free proxy lists are effectively dead: 0 of 40 candidates passed a single TLS probe in testing while
+  the probe itself passed 5/5 through a known-good local CONNECT proxy. A larger pool does not create
+  working routes — use direct/residential egress, a rotating proxy provider, or a Zen key.
+
+---
+
 ## [4.0.0] - 2026-12-09 — Streaming Integrity, Enforced Egress Policy, Hardened Defaults & New Docs
 
 The first release focused on correctness and operational safety rather than features: v3 could return

@@ -177,8 +177,15 @@ function classifyUpstreamFailure(statusCode, body) {
   const text = typeof body === 'string' ? body : JSON.stringify(body || '');
   const code = Number(statusCode) || 0;
 
+  // 403 FreeTierError means the request never looked like the OpenCode CLI.
+  // Retrying other routes or models cannot fix that: it is a fingerprint /
+  // bridge problem, not upstream capacity. Classify it before the generic
+  // quota bucket so the caller gets an actionable error instead of a fake 429.
+  if (code === 403 && /(freetiererror|free tier can only be used|from within opencode)/i.test(text)) {
+    return 'fingerprint';
+  }
   if (code === 429) return 'quota';
-  if (code === 403 && /(freeusage|freetier|capacity|rate.?limit|quota|too many)/i.test(text)) {
+  if (code === 403 && /(freeusage|capacity|rate.?limit|quota|too many)/i.test(text)) {
     return 'quota';
   }
   if (code === 403 && /(regionerror|not available in your country)/i.test(text)) {

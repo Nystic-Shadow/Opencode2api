@@ -26,7 +26,7 @@ class NotificationManager {
     try {
       if (fs.existsSync(NOTIFICATIONS_FILE)) {
         const raw = fs.readFileSync(NOTIFICATIONS_FILE, 'utf8');
-        const parsed = JSON.parse(raw);
+        const parsed = JSON.parse(raw.replace(/^\uFEFF/, ''));
         this.notifications = Array.isArray(parsed) ? parsed : [];
       } else {
         this.save();
